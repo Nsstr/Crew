@@ -630,6 +630,8 @@
     #planningTable tr.adic-dia-row td.adic-dia-persona { font-weight: 600; padding-left: 26px !important; }
     #planningTable tr.adic-dia-row td.adic-dia-celda { color: var(--t-22d3ee, #22d3ee); font-weight: 600; }
     #planningTable tr.adic-dia-row td.adic-dia-celda.fuerte { font-weight: 800; font-size: 0.85rem; }
+    #planningTable tr.adic-dia-row td.adic-dia-celda.holiday-col { color: var(--t-22d3ee, #22d3ee) !important; }
+    html.modo-borrador #planningTable tr.adic-dia-row td.adic-dia-celda.holiday-col, html.tema-claro #planningTable tr.adic-dia-row td.adic-dia-celda.holiday-col { color: #0e7490 !important; }
     #planningTable .adic-dia-sem { font-weight: 500; color: var(--text-muted); font-size: 0.75rem; }
     #planningTable .adic-dia-chev { display: inline-block; width: 12px; color: var(--t-22d3ee, #22d3ee); }
     #planningTable .adic-dia-falta { color: var(--t-fbbf24, #fbbf24); font-weight: 700; font-size: 0.72rem; }
@@ -4035,7 +4037,7 @@
           <button id="logoutBtn" class="nav-dropdown-item danger-item" style="display: none;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg> Salir</button>
           
           <div id="uiVersionDisplay" style="font-size: 0.75rem; font-weight: 600; color: var(--t-94a3b8, #94a3b8); text-align: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); letter-spacing: 0.3px;">
-            Versión: v1.7.179
+            Versión: v1.7.180
           </div>
         </div>
       </div>
@@ -5401,7 +5403,7 @@ window.appInitialized = false;
 
 // Mostrar versión inmediata sin esperar al fetch
 function updateUIVersionBadge() {
-  const APP_VERSION = "v1.7.179";
+  const APP_VERSION = "v1.7.180";
   const versionDisplay = document.getElementById("uiVersionDisplay") || document.querySelector(".menu-version");
   if (versionDisplay) {
     versionDisplay.textContent = `Versión: ${APP_VERSION}`;
@@ -16331,8 +16333,21 @@ function desCalcularCon(desde, hasta, planning, demanda, planReal) {
             return;
           }
           const c = con.gente[id], b = base ? base.gente[id] : c;
-          const normales = b ? b.normales : [];
+          let normales = b ? b.normales : [];
           const todas = c ? c.todas : [];
+          // Lo marcado como adicional en el modo adicionales también cuenta, aunque ese día el horario sea igual al real
+          // (así coincide con la fila "Horas adicionales" de la grilla)
+          if (base && c) {
+            const oc = planning[`${id}_${dStr}`];
+            const mk = Math.round((Number(oc && typeof oc === "object" ? oc.adicManual : 0) || 0) * 2);
+            const setT = new Set(todas);
+            const ya = todas.filter((m) => !normales.includes(m)).length;
+            if (mk > ya) {
+              const enAmbas = normales.filter((m) => setT.has(m));
+              const sacar = new Set(enAmbas.slice(Math.max(0, enAmbas.length - (mk - ya))));
+              normales = normales.filter((m) => !sacar.has(m));
+            }
+          }
           if (b) b.grupos.forEach((g) => normales.forEach((m) => { dia.cnt[g + "_n"][m >> 1] += 0.5; }));
           if (c) c.grupos.forEach((g) => todas.forEach((m) => { dia.cnt[g + "_a"][m >> 1] += 0.5; }));
           if (!c) return; // en el modo adicionales no viene ese día: no suma a con adicionales
