@@ -3419,6 +3419,8 @@
       margin-bottom: 14px !important;
     }
 
+    .ctx-dias-estado { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 12px; font-size: 0.72rem; color: var(--t-94a3b8, #94a3b8); }
+    .ctx-dias-estado input { width: 58px; text-align: center; padding: 4px 6px; border-radius: 6px; border: 1px solid #334155; background: transparent; color: inherit; font-weight: 700; }
     .ctx-chip {
       display: flex !important;
       align-items: center !important;
@@ -4033,7 +4035,7 @@
           <button id="logoutBtn" class="nav-dropdown-item danger-item" style="display: none;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg> Salir</button>
           
           <div id="uiVersionDisplay" style="font-size: 0.75rem; font-weight: 600; color: var(--t-94a3b8, #94a3b8); text-align: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); letter-spacing: 0.3px;">
-            Versión: v1.7.178
+            Versión: v1.7.179
           </div>
         </div>
       </div>
@@ -5399,7 +5401,7 @@ window.appInitialized = false;
 
 // Mostrar versión inmediata sin esperar al fetch
 function updateUIVersionBadge() {
-  const APP_VERSION = "v1.7.178";
+  const APP_VERSION = "v1.7.179";
   const versionDisplay = document.getElementById("uiVersionDisplay") || document.querySelector(".menu-version");
   if (versionDisplay) {
     versionDisplay.textContent = `Versión: ${APP_VERSION}`;
@@ -14543,6 +14545,10 @@ function handleContextMenu(e) {
             <button type="button" id="qs-ACA" class="ctx-chip" title="Ausente con aviso">ACA</button>
             <button type="button" id="qs-ASA" class="ctx-chip" title="Ausente sin aviso">ASA</button>
           </div>
+          <div class="ctx-dias-estado" title="Para E, LIC, Susp, PG, ACA y ASA. Días corridos: francos y vacaciones se respetan.">
+            <label for="ctxDiasEstado">Cantidad de días</label>
+            <input type="number" id="ctxDiasEstado" min="1" max="60" value="1" inputmode="numeric">
+          </div>
 
           <span class="ctx-section-label" id="ctxHorarioLabel">Horario del Día</span>
           <div class="ctx-time-capsule" id="ctxHorarioCapsule">
@@ -14913,32 +14919,17 @@ window.deleteCellComment = async function () {
   renderHeatmap();
 };
 
-window.setQuickState = async function (stateVal) {
-  if (!requireAuth()) return;
-  if (!currentContextCell) return;
-  const collabId = currentContextCell.getAttribute("data-collab");
-  const dateStr = currentContextCell.getAttribute("data-date");
-
+// Aplica un estado a una celda (colaborador + fecha). fallback = valor visible de la celda.
+function aplicarEstadoCelda(collabId, dateStr, stateVal, fallback) {
   const prevObjSnapshot = getPlanningObj(collabId, dateStr);
   const prevSlotVal = getPlanningSlot(collabId, dateStr);
   window.pushUndoAction(collabId, dateStr, { slot: prevSlotVal, obj: prevObjSnapshot });
 
-  const obj = getPlanningObj(collabId, dateStr) || {};
+  const obj = { ...(getPlanningObj(collabId, dateStr) || {}) };
   if (!obj.horarioOriginal) {
-    obj.horarioOriginal =
-      obj.slot ||
-      getPlanningSlot(collabId, dateStr) ||
-      currentContextCell.value;
+    obj.horarioOriginal = obj.slot || prevSlotVal || fallback || "";
   }
   const parsedNew = parseShift(stateVal);
-
-  const collabObjCtx = (state.collaborators || []).find((c) => c.id === collabId);
-  if (collabObjCtx && isContractUnder119(collabObjCtx)) {
-    const editDateObj = new Date(dateStr + "T00:00:00");
-    if (checkIsPreVacationSunday(collabId, editDateObj)) {
-      showToast("¡Ojo!", "Está de vacaciones.", "warning");
-    }
-  }
 
   // Las siglas de ausencia se anteponen al horario cargado (E/6a14) para no perderlo
   let nuevoSlot = stateVal;
@@ -14956,20 +14947,60 @@ window.setQuickState = async function (stateVal) {
 
   if (!isMockMode) {
     try {
-      const docId = `${collabId}_${dateStr}`;
       setDoc(
-        doc(db, "planificacion", docId),
-        {
-          colaboradorId: collabId,
-          fecha: dateStr,
-          slot: obj.slot,
-          horarioOriginal: obj.horarioOriginal,
-        },
+        doc(db, "planificacion", `${collabId}_${dateStr}`),
+        { colaboradorId: collabId, fecha: dateStr, slot: obj.slot, horarioOriginal: obj.horarioOriginal || "" },
         { merge: true },
       );
     } catch (err) {
       console.error("Error guardando quick state:", err);
     }
+  }
+}
+
+function sumarDiasStr(dateStr, n) {
+  const d = new Date(dateStr + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+window.setQuickState = async function (stateVal) {
+  if (!requireAuth()) return;
+  if (!currentContextCell) return;
+  const collabId = currentContextCell.getAttribute("data-collab");
+  const dateStr = currentContextCell.getAttribute("data-date");
+
+  const collabObjCtx = (state.collaborators || []).find((c) => c.id === collabId);
+  if (collabObjCtx && isContractUnder119(collabObjCtx)) {
+    const editDateObj = new Date(dateStr + "T00:00:00");
+    if (checkIsPreVacationSunday(collabId, editDateObj)) {
+      showToast("¡Ojo!", "Está de vacaciones.", "warning");
+    }
+  }
+
+  // Ausencias (E, LIC, Susp...) pueden ir por varios días corridos.
+  // Los días corridos cuentan francos y vacaciones, pero esos días no se tocan.
+  const esAusencia = !!(parseShift(stateVal) || {}).ausencia;
+  const diasInp = document.getElementById("ctxDiasEstado");
+  let dias = esAusencia && diasInp ? parseInt(diasInp.value, 10) : 1;
+  if (!(dias >= 1)) dias = 1;
+  if (dias > 60) dias = 60;
+
+  const fallback = currentContextCell.value || (currentContextCell.querySelector && currentContextCell.querySelector("input")?.value) || "";
+  aplicarEstadoCelda(collabId, dateStr, stateVal, fallback);
+  let cargados = 1, salteados = 0, trabados = 0;
+  for (let i = 1; i < dias; i++) {
+    const d = sumarDiasStr(dateStr, i);
+    const t = (parseShift(getPlanningSlot(collabId, d) || "") || {}).type;
+    if (t === "franco" || t === "vacation" || t === "libre") { salteados++; continue; }
+    if (typeof semanaBloqueada === "function" && semanaBloqueada(d, collabObjCtx && collabObjCtx.area)) { trabados++; continue; }
+    aplicarEstadoCelda(collabId, d, stateVal, "");
+    cargados++;
+  }
+  if (diasInp) diasInp.value = 1;
+  if (dias > 1) {
+    const extra = [salteados ? `${salteados} franco/vacaciones sin tocar` : "", trabados ? `${trabados} en semana trabada` : ""].filter(Boolean).join(" · ");
+    showToast(`${stateVal} cargado`, `${cargados} día${cargados === 1 ? "" : "s"} desde el ${dateStr.split("-").reverse().slice(0, 2).join("/")}${extra ? ". " + extra : ""}.`, "success");
   }
   window.closeContextMenu();
   renderUI();
