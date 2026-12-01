@@ -4037,7 +4037,7 @@
           <button id="logoutBtn" class="nav-dropdown-item danger-item" style="display: none;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg> Salir</button>
           
           <div id="uiVersionDisplay" style="font-size: 0.75rem; font-weight: 600; color: var(--t-94a3b8, #94a3b8); text-align: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); letter-spacing: 0.3px;">
-            Versión: v1.7.180
+            Versión: v1.7.181
           </div>
         </div>
       </div>
@@ -5403,7 +5403,7 @@ window.appInitialized = false;
 
 // Mostrar versión inmediata sin esperar al fetch
 function updateUIVersionBadge() {
-  const APP_VERSION = "v1.7.180";
+  const APP_VERSION = "v1.7.181";
   const versionDisplay = document.getElementById("uiVersionDisplay") || document.querySelector(".menu-version");
   if (versionDisplay) {
     versionDisplay.textContent = `Versión: ${APP_VERSION}`;
@@ -16445,7 +16445,31 @@ let adicDashTurno = 0;
       if (x.conDemanda) { req += x.req; nD += x.t.caj_n.tengo; aD += x.t.caj_a.tengo; }
       Object.entries(x.pers).forEach(([id, p]) => { if (idsRoller.has(id) && !p.rc) rolA += p.a; });
     });
-    return { req, n, a, adicCaj: a - n, rolA, difN: nD - req, difA: aD - req };
+    // Comparación con la fila "Horas adicionales" de la grilla (allá cuenta solo lo marcado a mano, contratos de menos de 48 h)
+    const porP = {};
+    datos.dias.forEach((x) => { if (x.cerrada) return; Object.entries(x.pers).forEach(([id, p]) => { if (p.ev) return; porP[id] = (porP[id] || 0) + (p.a || 0); }); });
+    let grilla = 0;
+    const difs = [];
+    adicSemanaMemo = new Map();
+    cdvColaboradoresCajas().filter((c) => !c._isCruzado && !c.eventual).forEach((c) => {
+      let m = 0;
+      datos.dias.forEach((x) => { m += adicDiaValor(c, x.fecha); });
+      grilla += m;
+      const pa = porP[c.id] || 0, d = Math.round((pa - m) * 10) / 10;
+      if (Math.abs(d) >= 0.5) {
+        const k = presuContrato(c);
+        const nom = (typeof nombreCortoCelular === "function" && nombreCortoCelular(c)) || (c.name || "").split("(")[0].trim();
+        difs.push({ nom, d, por: !(k > 0 && k < 48) ? `contrato ${k || "?"} h, la grilla no lo cuenta` : d > 0 ? "agregadas sin marcar" : "marcadas de más" });
+      }
+    });
+    difs.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    return { req, n, a, adicCaj: a - n, rolA, difN: nD - req, difA: aD - req, grilla, difs };
+  };
+  const conciliar = (R) => {
+    if (!R.difs || !R.difs.length) return "";
+    const tot = R.adicCaj + R.rolA;
+    return `<details class="adb-conc"><summary>La fila de abajo de la grilla suma ${desH(R.grilla)} h: ${desH(Math.abs(tot - R.grilla))} h de diferencia. Ver de quién</summary>
+      <div>${R.difs.map((x) => `<span><b>${cdvEsc(x.nom)}</b> ${x.d > 0 ? "+" : "−"}${desH(Math.abs(x.d))} h · ${x.por}</span>`).join("")}</div></details>`;
   };
   const chip = (d) => { const r = Math.round(d * 10) / 10; return r < 0 ? `<span class="adb-chip f">Faltan ${desH(-r)} h</span>` : r > 0 ? `<span class="adb-chip s">Sobran ${desH(r)} h</span>` : `<span class="adb-chip j">Justo</span>`; };
   const cartas = (R) => `<div class="adb-flow">
@@ -16453,7 +16477,7 @@ let adicDashTurno = 0;
       <div class="adb-k cj"><small>Normales</small><b>${desH(R.n)} h</b>${R.req ? chip(R.difN) : ""}</div>
       <div class="adb-k ad"><small>Adicionales</small><b>${desH(R.adicCaj + R.rolA)} h</b><span class="adb-n">Caj. ${desH(R.adicCaj)} · Roll. ${desH(R.rolA)}</span></div>
       <div class="adb-k tt"><small>Con adicionales</small><b>${desH(R.a)} h</b>${R.req ? chip(R.difA) : ""}</div>
-    </div>`;
+    </div>${conciliar(R)}`;
   window.adicBoxPintar = async function (forzar) {
     const box = document.getElementById("adicBox");
     if (!box) return;
@@ -16490,6 +16514,10 @@ let adicDashTurno = 0;
   .adb-fechas input{border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:0.72rem;padding:1px 4px;height:22px}
   .adb-ver{margin-left:auto;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-muted);font:inherit;font-size:0.7rem;padding:2px 8px;cursor:pointer}
   .adb-cuerpo{margin-top:6px}
+  .adb-conc{margin-top:6px;font-size:0.7rem;color:var(--text-muted)}
+  .adb-conc summary{cursor:pointer;font-weight:700}
+  .adb-conc div{display:flex;flex-direction:column;gap:2px;margin-top:4px;max-height:140px;overflow:auto}
+  .adb-conc b{color:var(--text)}
   .adb-flow{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
   .adb-k{border:1px solid var(--border);border-radius:8px;padding:5px 7px;background:var(--bg);display:flex;flex-direction:column;gap:2px;min-width:0}
   .adb-k small{font-size:0.62rem;color:var(--text-muted);font-weight:700;white-space:nowrap}
